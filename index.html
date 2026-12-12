@@ -501,13 +501,27 @@ Lê Văn C"></textarea>
         </div>
         <div class="panel">
           <h3>Tích cực (chọn nhiều)</h3>
+          <div style="padding:12px;background:#eff6ff;border-radius:12px;margin-bottom:12px">
+            <b>Phát biểu và trả bài miệng</b>
+            <p style="margin:6px 0;font-size:14px">Chọn số lần, bấm vào hoạt động để thêm rồi lưu cập nhật. Mỗi 4 lượt được +1 điểm.</p>
+            <div class="row"><label for="positiveCount">Số lần</label><select id="positiveCount" class="mini"></select>
+            <button class="btn mini" onclick="quickTurn('pb_turn')">+ Phát biểu</button>
+</div>
+            <div style="margin:12px 0 6px;font-weight:600">Điểm trả bài miệng</div>
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">
+              <button type="button" class="btn" style="width:100%;min-width:0;padding:9px 2px" onclick="quickTurn('pb_8')"><strong style="display:block;font-size:22px">8</strong><span style="font-size:13px">1 lượt</span></button>
+              <button type="button" class="btn" style="width:100%;min-width:0;padding:9px 2px" onclick="quickTurn('pb_9')"><strong style="display:block;font-size:22px">9</strong><span style="font-size:13px">2 lượt</span></button>
+              <button type="button" class="btn" style="width:100%;min-width:0;padding:9px 2px" onclick="quickTurn('pb_10')"><strong style="display:block;font-size:22px">10</strong><span style="font-size:13px">2 lượt</span></button>
+            </div>
+          <div id="turnPreview" style="color:#164593;font-weight:600;margin-top:10px"></div>
+          </div>
           <div class="row">
             <div class="ac">
               <input id="positiveTypeSearch" placeholder="Gõ để tìm loại tích cực..." autocomplete="off">
               <div id="positiveSuggest" class="ac-list"></div>
             </div>
             <select id="positiveTypeSelect" style="display:none;"></select>
-            <select id="positiveCount" class="mini"></select>
+
             <button class="btn success mini" onclick="addTempPositive()">+ Thêm</button>
           </div>
           <textarea id="positiveDetail" placeholder="Nội dung cụ thể cho loại tích cực đang chọn (có thể bỏ trống)"></textarea>
@@ -576,6 +590,7 @@ Lê Văn C"></textarea>
       <div class="hr"></div>
       <div class="frame">
         <b>Tổng kết Học Sinh Tiêu Biểu của Tuần:</b>
+        <div class="note">Chọn học sinh có tổng điểm cao nhất trong số các bạn có hoạt động tích cực, không vi phạm và không nghỉ học trong tuần.</div>
         <div id="featuredStudentBox" style="margin-top:8px;font-size:16px;font-weight:900">---</div>
       </div>
     </div>
@@ -751,6 +766,7 @@ Lê Văn C"></textarea>
 
       <div class="frame">
         <b>Tổng kết Học Sinh Tiêu Biểu của Tuần:</b>
+        <div class="note">Chọn học sinh có tổng điểm cao nhất trong số các bạn có hoạt động tích cực, không vi phạm và không nghỉ học trong tuần.</div>
         <div style="margin-top:8px;font-size:16px;font-weight:900" id="ctWeeklyFeaturedBox">---</div>
       </div>
 
@@ -992,9 +1008,10 @@ Lê Văn C"></textarea>
   function getPoints(){
     const data = JSON.parse(localStorage.getItem(LS.points));
     if(syncAllAbsenceViolations(data)) localStorage.setItem(LS.points, JSON.stringify(data));
-    return data;
+    return applyParticipation(data,true);
   }
   function setPoints(obj){
+    applyParticipation(obj,false);
     syncAllAbsenceViolations(obj);
     localStorage.setItem(LS.points, JSON.stringify(obj));
   }
@@ -1462,6 +1479,55 @@ Lê Văn C"></textarea>
     input.addEventListener("blur", () => setTimeout(close, 150));
   }
 
+  const participation = [
+    {id:"pb_turn",name:"Phát biểu",weight:1},
+    {id:"pb_8",name:"Trả bài miệng 8 điểm",weight:1},
+    {id:"pb_9",name:"Trả bài miệng 9 điểm",weight:2},
+    {id:"pb_10",name:"Trả bài miệng 10 điểm",weight:2},
+    {legacy:true,id:"pb_low",name:"Trả bài miệng 8 đến dưới 9",weight:1},
+    {legacy:true,id:"pb_high",name:"Trả bài miệng 9–10",weight:2}
+  ].map(t=>({...t,type:"tich_cuc",points:0}));
+  function weeklyTypes(report=false){
+    const types=[...participation.filter(t=>report||!t.legacy),...getBehaviorTypes()];
+    if(report) types.push({id:"pb_bonus",name:"Tích cực trong học tập",type:"tich_cuc",points:1});
+    return types;
+  }
+  function turns(items){
+    return (items||[]).reduce((n,it)=>n+(participation.find(t=>t.id===it.typeId)?.weight||0)*safeInt(it.count),0);
+  }
+  function applyParticipation(data,show){
+    for(const weeks of Object.values(data)){
+      const carry=new Map();
+      for(const w of Object.keys(weeks).sort((a,b)=>a-b)){
+        for(const [id,rec] of Object.entries(weeks[w]||{})){
+          if(!rec?.positives) continue;
+          rec.positives=rec.positives.filter(it=>it.typeId!=="pb_bonus");
+          if(!show) continue;
+          const total=(carry.get(id)||0)+turns(rec.positives);
+          carry.set(id,total%4);
+          if(total>=4) rec.positives.push({typeId:"pb_bonus",count:Math.floor(total/4)});
+        }
+      }
+    }
+    return data;
+  }
+  function previewTurns(){
+    const box=document.getElementById("turnPreview");
+    const id=document.getElementById("weekStudentSelect").value;
+    const week=Number(document.getElementById("weekSelect").value);
+    if(!id){box.textContent="Chọn học sinh để xem số lượt tích lũy.";return;}
+    const weeks=getPoints()[pointsCtx.classId]||{};
+    let before=0;
+    for(const w of Object.keys(weeks)) if(+w<week) before+=turns(weeks[w]?.[id]?.positives);
+    const current=turns(weeks[week]?.[id]?.positives)+turns(wkTempPositives);
+    const total=before%4+current;
+    box.textContent="Tuần "+week+(turns(wkTempPositives)?" (dự kiến)":"")+" • Dư trước tuần: "+before%4+" • Trong tuần: "+current+" lượt • Cộng: +"+Math.floor(total/4)+" điểm • Chuyển tiếp: "+total%4+" lượt";
+  }
+  function quickTurn(id){
+    document.getElementById("positiveTypeSelect").value=id;
+    addTempPositive();
+    document.getElementById("positiveCount").value="1";
+  }
   function bindWeeklyAutocompletes(){
     setupAutocompleteOnce({
       inputId: "weekStudentSearch",
@@ -1479,7 +1545,7 @@ Lê Văn C"></textarea>
     setupAutocompleteOnce({
       inputId: "violationTypeSearch",
       listId: "violationSuggest",
-      getItems: () => getBehaviorTypes()
+      getItems: () => weeklyTypes()
         .filter(t => t.type === "vi_pham")
         .map(t => ({ label: t.name, value: t.id, sub: `Điểm: ${t.points}` })),
       onPick: (it) => { document.getElementById("violationTypeSelect").value = it.value; }
@@ -1488,9 +1554,9 @@ Lê Văn C"></textarea>
     setupAutocompleteOnce({
       inputId: "positiveTypeSearch",
       listId: "positiveSuggest",
-      getItems: () => getBehaviorTypes()
+      getItems: () => weeklyTypes()
         .filter(t => t.type === "tich_cuc")
-        .map(t => ({ label: t.name, value: t.id, sub: `Điểm: +${t.points}` })),
+        .map(t => ({ label: t.name, value: t.id, sub: t.weight ? t.weight+" lượt/lần" : `Điểm: +${t.points}` })),
       onPick: (it) => { document.getElementById("positiveTypeSelect").value = it.value; }
     });
   }
@@ -1502,9 +1568,10 @@ Lê Văn C"></textarea>
   let wkTempPositives = [];
 
   function renderTempLists(){
+    previewTurns();
     const vioBox = document.getElementById("vioList");
     const posBox = document.getElementById("posList");
-    const typeMap = new Map(getBehaviorTypes().map(t => [t.id, t]));
+    const typeMap = new Map(weeklyTypes(true).map(t => [t.id, t]));
     if (!vioBox || !posBox) return;
 
     if (wkTempViolations.length === 0) {
@@ -1547,7 +1614,7 @@ Lê Văn C"></textarea>
     const count = safeInt(document.getElementById("violationCount").value, 1);
     const detail = (document.getElementById("violationDetail").value || "").trim();
     if (!typeId) return alert("Vui lòng chọn loại vi phạm (gõ để tìm rồi bấm chọn).");
-    if(isUnexcusedAbsenceType(getBehaviorTypes().find(t=>t.id===typeId)))
+    if(isUnexcusedAbsenceType(weeklyTypes().find(t=>t.id===typeId)))
       return alert('Vui lòng nhập loại này tại “Nhập buổi nghỉ theo tuần” để tự tính theo từng buổi và tránh trừ điểm hai lần.');
     wkTempViolations.push({ typeId, count, detail });
     document.getElementById("violationDetail").value = "";
@@ -1574,6 +1641,7 @@ Lê Văn C"></textarea>
   function removeTempPositive(idx){ wkTempPositives.splice(idx, 1); renderTempLists(); }
 
   function onWeeklySelectionChange(){
+    previewTurns();
     renderWeeklySummary();
     renderSavedWeeklyDataBox();
   }
@@ -1612,7 +1680,7 @@ Lê Văn C"></textarea>
       return;
     }
 
-    const typeMap = new Map(getBehaviorTypes().map(t => [t.id, t]));
+    const typeMap = new Map(weeklyTypes(true).map(t => [t.id, t]));
     const vioText = formatItemsAggSemicolon(rec.violations || [], typeMap) || "-";
     const posText = formatItemsAggSemicolon(rec.positives || [], typeMap) || "-";
 
@@ -1624,7 +1692,7 @@ Lê Văn C"></textarea>
     box.innerHTML = `
       <div><b>Vi phạm:</b> ${escapeHtml(vioText)}</div>
       ${(rec.violations||[]).some(it=>it.source==="unexcused_absence") ? '<div class="muted">Nghỉ học không phép tự tính theo buổi nghỉ; chỉnh sửa tại trang Nhập buổi nghỉ theo tuần.</div>' : ""}
-      <div><b>Tích cực:</b> ${escapeHtml(posText)}</div>
+      <div><b>Tích cực:</b> ${positiveHtml(posText)}</div>
       <div><b>Buổi nghỉ:</b> ${escapeHtml(absText)}</div>
       <div><b>Ghi chú:</b> ${escapeHtml(noteText)}</div>
     `;
@@ -1729,9 +1797,9 @@ Lê Văn C"></textarea>
     const kind = document.getElementById("bulkPracticeKind").value;
     const sel = document.getElementById("bulkPracticeType");
     const old = sel.value;
-    const types = getBehaviorTypes().filter(t=>t.type===kind && !isUnexcusedAbsenceType(t));
+    const types = weeklyTypes().filter(t=>t.type===kind && !isUnexcusedAbsenceType(t));
     sel.innerHTML = '<option value="">Chọn loại...</option>' + types.map(t=>
-      `<option value="${escapeAttr(t.id)}">${escapeHtml(t.name)} (${Number(t.points)>0?"+":""}${Number(t.points)} điểm/lần)</option>`).join("");
+      `<option value="${escapeAttr(t.id)}">${escapeHtml(t.name)} (${t.weight?t.weight+" lượt":(Number(t.points)>0?"+":"")+Number(t.points)+" điểm"}/lần)</option>`).join("");
     if(types.some(t=>t.id===old)) sel.value=old;
     renderBulkPracticePreview();
   }
@@ -1752,19 +1820,19 @@ Lê Văn C"></textarea>
 
   function renderBulkPracticePreview(){
     const n = document.querySelectorAll("#bulkPracticeStudents input:checked").length;
-    const type = getBehaviorTypes().find(t=>t.id===document.getElementById("bulkPracticeType").value);
+    const type = weeklyTypes().find(t=>t.id===document.getElementById("bulkPracticeType").value);
     const count = Number(document.getElementById("bulkPracticeCount").value);
     const valid = Number.isSafeInteger(count) && count>0;
     const points = type && valid ? Number(type.points)*count : null;
     document.getElementById("bulkPracticePreview").innerText =
-      `Đã chọn ${n} học sinh` + (points!==null ? ` • Mỗi học sinh: ${count} lần, ${points>0?"+":""}${points} điểm.` : ". Chọn loại và nhập số lần nguyên dương.");
+      type?.weight && valid ? `Đã chọn ${n} học sinh • Mỗi học sinh thêm ${count*type.weight} lượt phát biểu.` : `Đã chọn ${n} học sinh` + (points!==null ? ` • Mỗi học sinh: ${count} lần, ${points>0?"+":""}${points} điểm.` : ". Chọn loại và nhập số lần nguyên dương.");
   }
 
   function saveBulkPractice(){
     const cls = getClasses().find(c=>c.id===pointsCtx.classId);
     const week = Number(document.getElementById("weekSelect").value);
     const kind = document.getElementById("bulkPracticeKind").value;
-    const type = getBehaviorTypes().find(t=>t.id===document.getElementById("bulkPracticeType").value && t.type===kind);
+    const type = weeklyTypes().find(t=>t.id===document.getElementById("bulkPracticeType").value && t.type===kind);
     const count = Number(document.getElementById("bulkPracticeCount").value);
     const selected = [...document.querySelectorAll("#bulkPracticeStudents input:checked")].map(x=>x.value);
     if(!cls || !Number.isInteger(week) || week<cls.startWeek || week>cls.endWeek) return alert("Vui lòng chọn lớp và tuần hợp lệ.");
@@ -1894,7 +1962,7 @@ Lê Văn C"></textarea>
     bindWeeklyAutocompletes();
     renderBulkPractice();
 
-    const bt = getBehaviorTypes();
+    const bt = weeklyTypes();
     const hasV = bt.some(x => x.type === "vi_pham");
     const hasP = bt.some(x => x.type === "tich_cuc");
     let hint = "";
@@ -1919,7 +1987,7 @@ Lê Văn C"></textarea>
   }
 
   function renderBehaviorTypeSelects(){
-    const types = getBehaviorTypes();
+    const types = weeklyTypes();
     const vSel = document.getElementById("violationTypeSelect");
     const pSel = document.getElementById("positiveTypeSelect");
     if (!vSel || !pSel) return;
@@ -2076,15 +2144,15 @@ Lê Văn C"></textarea>
 
     document.getElementById("featuredStudentBox").innerText =
       updated
-        ? (featuredNames.length ? featuredNames.join(" & ") : "Không có học sinh tiêu biểu trong tuần này.")
-        : "Chưa cập nhật học sinh tiêu biểu của Tuần.";
+        ? (featuredNames.length ? featuredNames.join(" & ") : "Không có Học sinh thỏa điều kiện.")
+        : "Không có Học sinh thỏa điều kiện.";
 
     const tbody = document.getElementById("weeklySummaryTable");
     tbody.innerHTML = rows.map(r => `
       <tr>
         <td><b>${escapeHtml(r.name)}</b></td>
         <td>${escapeHtml(r.vioText || "-")}</td>
-        <td>${escapeHtml(r.posText || "-")}</td>
+        <td>${positiveHtml(r.posText || "-")}</td>
         <td class="num"><b>${r.total}</b></td>
         <td class="num">${escapeHtml(r.absText)}</td>
         <td>${escapeHtml(r.notes || "-")}</td>
@@ -2187,16 +2255,10 @@ Lê Văn C"></textarea>
     const tbody = document.getElementById(tbodyId);
     if (!cls || !tbody) return;
 
-    const typeMap = new Map(getBehaviorTypes().map(t => [t.id, t]));
+    const typeMap = new Map(weeklyTypes(true).map(t => [t.id, t]));
     const classData = (getPoints()[cls.id] || {});
 
-    const formatAgg = (agg) => {
-      if (agg.size === 0) return "-";
-      return Array.from(agg.entries()).map(([typeId, cnt]) => {
-        const t = typeMap.get(typeId);
-        return `${t ? t.name : "(Đã xóa loại)"} (${cnt} lần)`;
-      }).join("; ");
-    };
+    const formatAgg = agg => formatCounts(agg,typeMap);
 
     const rows = cls.students.map(s => {
       const vioAgg = new Map(), posAgg = new Map();
@@ -2231,7 +2293,7 @@ Lê Văn C"></textarea>
       ? rows.map(r => `<tr>
           <td><b>${escapeHtml(r.name)}</b></td>
           <td>${escapeHtml(r.vioText)}</td>
-          <td>${escapeHtml(r.posText)}</td>
+          <td>${positiveHtml(r.posText)}</td>
           <td class="num">${escapeHtml(r.absText)}</td>
           <td>${escapeHtml(r.notesText).replaceAll("\n","<br/>") || "-"}</td>
         </tr>`).join("")
@@ -2253,34 +2315,39 @@ Lê Văn C"></textarea>
 
   function computeWeeklyRows(classId, week){
     const cls=getClasses().find(c=>c.id===classId); if(!cls)return [];
-    const typeMap=new Map(getBehaviorTypes().map(t=>[t.id,t]));
+    const typeMap=new Map(weeklyTypes(true).map(t=>[t.id,t]));
     const weekData=(((getPoints()[cls.id]||{})[week]||{}));
     return cls.students.map(s=>{
       const rec=weekData[s.id]||{violations:[],positives:[],absences:[],notes:""};
       const absList=rec.absences||[];
-      return {studentId:s.id,name:s.name,vioText:formatItemsAggSemicolon(rec.violations||[],typeMap),posText:formatItemsAggSemicolon(rec.positives||[],typeMap),total:calcTotalPoints(rec,typeMap),absCount:absList.length,absText:formatAbsenceSummary(absList),notes:(rec.notes||'').trim(),hasViolation:(rec.violations||[]).length>0};
+      return {studentId:s.id,name:s.name,vioText:formatItemsAggSemicolon(rec.violations||[],typeMap),posText:formatItemsAggSemicolon(rec.positives||[],typeMap),total:calcTotalPoints(rec,typeMap),absCount:absList.length,absText:formatAbsenceSummary(absList),notes:(rec.notes||'').trim(),hasPositive:(rec.positives||[]).some(it=>it.typeId!=="pb_bonus"),hasViolation:(rec.violations||[]).length>0};
     });
   }
 
+  function weeklyWinners(rows){
+    const eligible = (Array.isArray(rows) ? rows : []).filter(
+      r => r.hasPositive && !r.hasViolation && r.absCount === 0
+    );
+    if (!eligible.length) return [];
+    const highest = Math.max(...eligible.map(r => r.total));
+    return eligible.filter(r => r.total === highest);
+  }
+
   function computeWeeklyFeaturedNames(rows){
-        rows=Array.isArray(rows)?rows:[];
-rows = Array.isArray(rows) ? rows : [];
-    const candidates = rows.filter(r => !r.hasViolation && r.absCount === 0);
-    if (candidates.length === 0) return [];
-    const max = Math.max(...candidates.map(c => c.total));
-    return candidates.filter(c => c.total === max).map(c => c.name);
+    return weeklyWinners(rows).map(r => r.name);
   }
 
   function computeWeeklyFeaturedIds(rows){
-        rows=Array.isArray(rows)?rows:[];
-rows = Array.isArray(rows) ? rows : [];
-    const candidates = rows.filter(r => !r.hasViolation && r.absCount === 0);
-    if (candidates.length === 0) return [];
-    const max = Math.max(...candidates.map(c => c.total));
-    return candidates.filter(c => c.total === max).map(c => c.studentId);
+    return weeklyWinners(rows).map(r => r.studentId);
   }
 
   /* ✅ SỬA: Vi phạm/Tích cực ngăn cách bằng '; ' */
+  function formatCounts(counts,typeMap){
+    return formatItemsAggSemicolon(Array.from(counts,([typeId,count])=>({typeId,count})),typeMap)||"-";
+  }
+  function positiveHtml(value){
+    return escapeHtml(value).replace(/Tích cực trong học tập \(\+\d+ điểm\)/g,"<strong>$&</strong>");
+  }
   function formatItemsAggSemicolon(items, typeMap){
     if (!items || items.length === 0) return "";
     const order = [];
@@ -2297,10 +2364,14 @@ rows = Array.isArray(rows) ? rows : [];
       if (d) obj.details.push(d);
     }
 
+    const groupRank=id => id==="pb_turn" ? 0 :
+      participation.some(t=>t.id===id) ? 1 : id==="pb_bonus" ? 2 : 3;
+    order.sort((a,b)=>groupRank(a)-groupRank(b));
     return order.map(typeId => {
       const t = typeMap.get(typeId);
       const name = t ? t.name : "(Đã xóa loại)";
       const obj = m.get(typeId);
+      if(typeId==="pb_bonus") return "Tích cực trong học tập (+"+obj.count+" điểm)";
       const uniqDetails = Array.from(new Set(obj.details));
       const detailText = uniqDetails.length ? uniqDetails.join("; ") : "";
       return detailText
@@ -2328,7 +2399,7 @@ rows = Array.isArray(rows) ? rows : [];
     const cls = getClasses().find(c => c.id === classId);
     if (!cls) return { results: [], featured: [], groups: {} };
 
-    const types = getBehaviorTypes();
+    const types = weeklyTypes(true);
     const typeMap = new Map(types.map(t => [t.id, t]));
     const data = getPoints();
     const classData = data[cls.id] || {};
@@ -2515,15 +2586,15 @@ err.innerText = "";
 
     document.getElementById("ctWeeklyFeaturedBox").innerText =
       updated
-        ? (featured.length ? featured.join(" & ") : "Không có học sinh tiêu biểu trong tuần này.")
-        : "Chưa cập nhật học sinh tiêu biểu của Tuần.";
+        ? (featured.length ? featured.join(" & ") : "Không có Học sinh thỏa điều kiện.")
+        : "Không có Học sinh thỏa điều kiện.";
 
     const tbody = document.getElementById("ctWeeklyTableBody");
     tbody.innerHTML = rows.map(r => `
       <tr>
         <td><b>${escapeHtml(r.name)}</b></td>
         <td>${escapeHtml(r.vioText || "-")}</td>
-        <td>${escapeHtml(r.posText || "-")}</td>
+        <td>${positiveHtml(r.posText || "-")}</td>
         <td class="num"><b>${r.total}</b></td>
         <td class="num">${escapeHtml(r.absText)}</td>
         <td>${escapeHtml(r.notes || "-")}</td>
@@ -2710,7 +2781,7 @@ err.innerText = "";
       isFeatured ? `Có — ${student.name} (${myQ})` : `Không`;
 
     const tbody = document.getElementById("stWeeklyTableBody");
-    const typeMap = new Map(getBehaviorTypes().map(t => [t.id, t]));
+    const typeMap = new Map(weeklyTypes(true).map(t => [t.id, t]));
     const pointsData = getPoints();
     const classData = pointsData[cls.id] || {};
 
@@ -2729,7 +2800,7 @@ err.innerText = "";
         <tr>
           <td><b>Tuần ${w}</b></td>
           <td>${escapeHtml(vio)}</td>
-          <td>${escapeHtml(pos)}</td>
+          <td>${positiveHtml(pos)}</td>
           <td class="num"><b>${total}</b></td>
           <td class="num">${absCount}</td>
           <td>${escapeHtml(note)}</td>
@@ -2899,11 +2970,11 @@ err.innerText = "";
     const names = computeWeeklyFeaturedNames(
       Array.isArray(weeklyRows) ? weeklyRows : []
     );
-    return names && names.length ? names.join(" & ") : "Không có";
+    return names && names.length ? names.join(" & ") : "Không có Học sinh thỏa điều kiện.";
   }
 
   function aggregateSemesterExport(cls){
-    const typeMap=new Map(getBehaviorTypes().map(t=>[t.id,t]));
+    const typeMap=new Map(weeklyTypes(true).map(t=>[t.id,t]));
     const data=getPoints()[cls.id]||{};
     return cls.students.map((s,i)=>{
       let total=0, vio=new Map(), pos=new Map(), abs=0, pAbs=0, kAbs=0, notes=[];
@@ -2919,7 +2990,7 @@ err.innerText = "";
         }
         if((rec.notes||"").trim())notes.push(`Tuần ${w}: ${rec.notes.trim()}`);
       }
-      const fmt=m=>m.size?Array.from(m.entries()).map(([id,c])=>`${typeMap.get(id)?.name||"(Đã xóa loại)"} (${c} lần)`).join("; "):"-";
+      const fmt=m=>formatCounts(m,typeMap);
       const pk=abs?`(${[pAbs?`${pAbs}P`:"",kAbs?`${kAbs}K`:""].filter(Boolean).join("/")})`:"";
       return {
         index:i+1,name:s.name,total,vioText:fmt(vio),posText:fmt(pos),
@@ -3235,7 +3306,7 @@ err.innerText = "";
       h+='<tr>';
       headers.forEach((_,i)=>{
         const v=row && row[i]!=null ? row[i] : '';
-        h+='<td>'+documentEscape(v).replace(/\n/g,'<br>')+'</td>';
+        h+='<td>'+(headers[i]==='Tích cực'?positiveHtml(String(v)):documentEscape(v)).replace(/\n/g,'<br>')+'</td>';
       });
       h+='</tr>';
     });
@@ -3509,7 +3580,7 @@ err.innerText = "";
     const myQ=r ? r.qualifyPoints : 0;
     const semesterFeaturedText=isFeatured ? `Có — ${student.name} (${myQ})` : 'Không';
 
-    const typeMap=new Map(getBehaviorTypes().map(t=>[t.id,t]));
+    const typeMap=new Map(weeklyTypes(true).map(t=>[t.id,t]));
     const classData=getPoints()[cls.id]||{};
     const weeklyRows=[];
     for(let w=cls.startWeek;w<=cls.endWeek;w++){
@@ -3607,7 +3678,7 @@ err.innerText = "";
     const cls=getClasses().find(c=>c.id===classId);
     if(!cls)return [];
     const points=getPoints()[classId]||{};
-    const typeMap=new Map(getBehaviorTypes().map(t=>[t.id,t]));
+    const typeMap=new Map(weeklyTypes(true).map(t=>[t.id,t]));
     return cls.students.map(s=>{
       let total=0,abs=0,v=[],p=[],notes=[];
       for(let w=cls.startWeek;w<=cls.endWeek;w++){
