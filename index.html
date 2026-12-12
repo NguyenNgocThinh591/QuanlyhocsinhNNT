@@ -475,7 +475,7 @@ Lê Văn C"></textarea>
       <div class="hr"></div>
       <div class="row">
         <b>Chọn tuần:</b>
-        <select id="weekSelect" onchange="onWeeklySelectionChange()"></select>
+        <select id="weekSelect" onchange="resetImport();imp('pasteMonday').value='';onWeeklySelectionChange()"></select>
         <b>Họ và tên học sinh:</b>
         <div class="ac">
           <input id="weekStudentSearch" placeholder="Gõ để tìm học sinh..." autocomplete="off">
@@ -483,6 +483,22 @@ Lê Văn C"></textarea>
         </div>
         <select id="weekStudentSelect" style="display:none;"></select>
       </div>
+      <details class="frame" id="pastePanel">
+        <summary style="cursor:pointer;font-weight:700;color:#1d4ed8">Dán bảng vi phạm và buổi nghỉ</summary>
+        <p>Chọn tuần ở trên rồi dán bảng Excel gồm <b>Họ tên | Ngày vi phạm | Hình thức | Ghi chú | Điểm Thi đua</b>. Có thể dán cả tiêu đề.</p>
+        <p>Ví dụ: 23/09/2026 (Chiều) → Chiều thứ tư. Nếu không ghi buổi, hệ thống chọn sáng. Điểm tính theo cấu hình lớp, không cộng thêm cột Điểm Thi đua.</p>
+        <p>Ngày có đủ năm sẽ tự xác định tuần từ ngày đầu tiên. Chỉ cần chọn thứ Hai khi muốn kiểm tra tuần hoặc khi thiếu năm.</p>
+        <label>Thứ Hai của tuần đã chọn <input id="pasteMonday" type="date" onchange="resetImport()"></label>
+        <textarea id="pasteText" style="min-height:115px;width:100%;margin:10px 0" oninput="resetImport()" placeholder="Dán bảng tại đây (Ctrl + V)"></textarea>
+        <p>Hệ thống gợi ý lỗi theo nội dung. Với dòng màu vàng, kiểm tra loại vi phạm rồi tích chọn để lưu.</p>
+        <label><input type="checkbox" id="rememberMatch" style="min-width:0;width:auto"> Ghi nhớ cách ghép lỗi đã xác nhận cho lớp này trên trình duyệt này</label>
+        <button class="btn secondary mini" onclick="clearAliases()">Xóa ghi nhớ</button><br><br>
+        <button class="btn" onclick="previewImport()">Dò và xem trước</button>
+        <button class="btn secondary" onclick="resetImport(true)">Xóa bảng dán</button>
+        <p id="pasteStatus" role="status"></p>
+        <div style="overflow:auto;max-height:420px" id="pasteRows"></div>
+        <button hidden id="pasteSave" class="btn success" style="display:none;margin-top:10px" onclick="saveImport()">Lưu các dòng đã chọn</button>
+      </details>
       <div class="hr"></div>
       <div class="split">
         <div class="panel">
@@ -549,8 +565,8 @@ Lê Văn C"></textarea>
         <div id="savedDataBox" class="note">Chưa có dữ liệu đã lưu.</div>
       </div>
       <div class="hr"></div>
-      <div class="frame">
-        <h3>Nhập vi phạm / tích cực cho nhiều học sinh</h3>
+      <details class="frame" id="bulkPracticePanel">
+        <summary style="cursor:pointer;font-weight:700;color:#1d4ed8">Nhập vi phạm / tích cực cho nhiều học sinh</summary>
         <div class="note">Áp dụng cho tuần đang chọn ở trên. Chọn một loại, số lần cho mỗi học sinh, rồi tích những học sinh cần cập nhật.</div>
         <div class="row">
           <select id="bulkPracticeKind" onchange="renderBulkPracticeTypes()">
@@ -576,7 +592,7 @@ Lê Văn C"></textarea>
         </div>
         <div id="bulkPracticeHint" class="note" aria-live="polite"></div>
         <div class="note">Nghỉ học không phép được tự cập nhật từ trang Nhập buổi nghỉ theo tuần.</div>
-      </div>
+      </details>
     </div>
     <div class="content">
       <h3 id="weeklySummaryTitle">Bảng Tổng Kết Rèn Luyện</h3>
@@ -1005,9 +1021,304 @@ Lê Văn C"></textarea>
   function getClasses(){ return JSON.parse(localStorage.getItem(LS.classes)); }
   function setClasses(arr){ localStorage.setItem(LS.classes, JSON.stringify(arr)); }
 
+  function dailyList(list){
+    const sessions=new Map();
+    for(const value of list||[]){
+      const raw=String(value).replace(/^thứ /i,"Sáng thứ ");
+      const key=raw.replace(/ - (Có phép|Không phép)$/,"");
+      if(!sessions.has(key)||!raw.endsWith(" - Có phép"))sessions.set(key,raw);
+    }
+    return [...sessions.values()];
+  }
+  function inferMonday(text){
+    const m=text.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
+    if(!m)return "";
+    const d=new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));
+    if(d.getUTCDate()!==+m[1]||d.getUTCMonth()+1!==+m[2])return "";
+    d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+    return d.toISOString().slice(0,10);
+  }
+  function sessionIndex(value,monday){
+    const day=dayIndex(value,monday);
+    return day<0?-1:2*day+Number(/\b(chieu|pm)\b/.test(clean(value)));
+  }
+  function disciplineRow(who,raw,date,action,note,monday){
+    const text=[date,action,note].join(" ");
+    const label=action.replace(/\s*[:.]?\s*\(\s*căn cứ.*$/iu,"").trim();
+    const day=sessionIndex(text,monday);
+    if(/\b(vang|nghi)\b/.test(clean(action))&&(permission(text)||/^(vang|nghi)( hoc)?$/.test(clean(action)))){
+      return {who,raw,day,perm:permission(text)};
+    }
+    return {who,raw,error:label,count:"1",detail:[date,note].filter(Boolean).join(" · "),outside:!!date&&day<0};
+  }
+  const imp=id=>document.getElementById(id);
+  const clean=s=>normVN(s).replace(/đ/g,"d").replace(/[^a-z0-9]+/g," ").trim();
+  function similarity(a,b){
+    if(!a||!b)return 0;
+    if(a===b)return 1;
+    if(b.endsWith(" "+a))return a.includes(" ")?0.94:0.84;
+    if(a.length>4&&(" "+a+" ").includes(" "+b+" ")&&b.length>4)return .89;
+    if(a.length>140||b.length>140)return 0;
+    let prev=Array.from({length:b.length+1},(_,i)=>i);
+    for(let i=1;i<=a.length;i++){
+      const row=[i];
+      for(let j=1;j<=b.length;j++)row.push(Math.min(prev[j]+1,row[j-1]+1,prev[j-1]+Number(a[i-1]!==b[j-1])));
+      prev=row;
+    }
+    return 1-prev[b.length]/Math.max(a.length,b.length);
+  }
+  function findMatch(input,options){
+    const a=clean(input);
+    const ranked=options.map((x,i)=>({i,score:similarity(a,clean(x.name))})).sort((x,y)=>y.score-x.score);
+    const best=ranked[0];
+    if(!best||best.score<.72||best.score-(ranked[1]?.score||0)<.07)return {i:-1};
+    return {i:best.i,exact:best.score===1};
+  }
+  function violationMeaning(text){
+    const v=clean(text).replace(/\b(btvn|btvn ve nha)\b/g,"bai tap ve nha").replace(/\bbt\b/g,"bai tap")
+      .replace(/\b(dtdd|dtdđ|dt|smartphone)\b/g,"dien thoai").replace(/\bsgk\b/g,"sach giao khoa")
+      .replace(/\b(k|ko|khong co|khong he)\b/g,"khong").replace(/\bdp\b/g,"dong phuc")
+      .replace(/\btre\b/g,"muon").replace(/\bhs\b/g,"hoc sinh").replace(/\b(can cu|theo so dau bai)\b.*/,"").trim();
+    const rules=[
+      ["late",/\b(di|den|vao|toi|hoc|lop|tiet|gio) (hoc |lop |truong |tiet |gio )?muon\b|\bmuon gio\b/],
+      ["uniform",/dong phuc|trang phuc|mac sai quy dinh|sai quy dinh ve quan ao/],
+      ["shirt",/so vin|bo ao vao quan|dong thung/],
+      ["badge",/the hoc sinh|bang ten|phu hieu|deo the/],
+      ["shoes",/dep le|dep to ong|giay dep|khong mang giay/],
+      ["homework",/bai tap|khong lam bai|chua lam bai|khong hoan thanh bai/],
+      ["lesson",/khong (hoc|thuoc) bai|chua (hoc|thuoc) bai|khong nam bai cu/],
+      ["prepare",/soan bai|chuan bi bai/],
+      ["books",/sach vo|sach giao khoa|quen (mang )?(vo|sach)|khong (co |mang )?(sach|vo)\b/],
+      ["tools",/dung cu hoc tap|do dung hoc tap/],
+      ["talk",/noi chuyen|noi rieng|tro chuyen|tam chuyen|mat trat tu|gay on|on ao|lam on/],
+      ["private",/viec rieng|khong chu y|mat tap trung/],
+      ["phone",/dien thoai/],["sleep",/\bngu (gat|trong|o|gu|tren)|nam ngu/],
+      ["skip",/tron (hoc|tiet)|bo (hoc|tiet)|cup tiet/],
+      ["cleaning",/truc nhat|truc lop|khong (lam |don )?ve sinh/],
+      ["litter",/xa rac|vut rac|bo rac/],["food",/an qua|an vat|an uong/],
+      ["language",/noi tuc|chui the|vang tuc/],["fight",/danh nhau|xo xat/],
+      ["cheat",/gian lan|quay cop|chep bai ban/],["helmet",/mu bao hiem|non bao hiem/]
+    ];
+    const tags=rules.filter(([,re])=>re.test(v)).map(([id])=>id);
+    if(tags.includes("shirt")||tags.includes("badge"))tags.splice(tags.indexOf("uniform"),Number(tags.includes("uniform")));
+    if(/nop .*muon/.test(v))return {v,tags:["lateSubmission"]};
+    return {v,tags};
+  }
+  function matchViolation(input,types,aliases){
+    const key=clean(input);
+    if(!key)return {i:-1};
+    const direct=types.map((t,i)=>clean(t.name)===key?i:-1).filter(i=>i>=0);
+    if(direct.length===1)return {i:direct[0],exact:true};
+    const saved=aliases.get(key);
+    const known=types.findIndex(t=>saved&&t.id===saved.id&&t.name===saved.name);
+    if(known>=0)return {i:known,reason:"Đã ghi nhớ"};
+    const a=violationMeaning(input);
+    const ranked=types.map((t,i)=>{
+      const b=violationMeaning(t.name);
+      const common=a.tags.filter(tag=>b.tags.includes(tag)).length;
+      const words=v=>new Set(v.split(" ").filter(w=>!["khong","trong","cua","va","co","khi","chua","quy","dinh","hoc","sinh","lop",""].includes(w)));
+      const x=words(a.v),y=words(b.v);
+      const n=[...x].filter(w=>y.has(w)).length;
+      const score=common?1+common/Math.max(a.tags.length,b.tags.length):
+        a.tags.length&&b.tags.length?0:Math.max(similarity(a.v,b.v),n>=2?2*n/(x.size+y.size):0);
+      return {i,score,common};
+    }).sort((x,y)=>y.score-x.score);
+    const best=ranked[0];
+    if(!best||best.score<.65)return {i:-1};
+    const choices=ranked.filter(x=>x.score>=best.score-.09).map(x=>x.i);
+    if(choices.length>1||a.tags.length>1)return {i:-1,choices};
+    return {i:best.i,reason:best.common?"Cùng nội dung":"Gần đúng"};
+  }
+  function aliasKey(){return "violationAliases.v1."+pointsCtx.classId;}
+  function readAliases(){return new Map(JSON.parse(localStorage.getItem(aliasKey())||"[]"));}
+  function clearAliases(){
+    if(confirm("Xóa các cách diễn đạt đã ghi nhớ của lớp này?")){
+      localStorage.removeItem(aliasKey());resetImport();
+    }
+  }
+  function dayIndex(raw,monday){
+    const date=String(raw).match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{4}|\d{2}))?\b/);
+    if(date){
+      const start=new Date(monday+"T00:00:00Z");
+      if(start.getUTCDay()!==1)return -1;
+      for(let i=0;i<6;i++){
+        const d=new Date(+start+i*86400000);
+        if(d.getUTCDate()===+date[1]&&d.getUTCMonth()+1===+date[2]&&(!date[3]||String(d.getUTCFullYear()).endsWith(date[3])))return i;
+      }
+      return -1;
+    }
+    const m=clean(raw).match(/\b(?:thu|t) *(hai|ba|tu|nam|sau|bay|[2-7])\b/);
+    return m?Number(m[1])?+m[1]-2:["hai","ba","tu","nam","sau","bay"].indexOf(m[1]):-1;
+  }
+  function permission(s){
+    const v=clean(s);
+    if(/\b(k|kp|kl|khong phep|k phep|vkp)\b/.test(v))return "K";
+    if(/\b(p|cp|co phep|vp)\b/.test(v))return "P";
+    return "";
+  }
+  function parsePaste(text,monday){
+    monday=monday||inferMonday(text);
+    const lines=text.split(/\r?\n/).filter(x=>x.trim());
+    if(!lines.length)return [];
+    const sep=lines[0].includes("\t")?"\t":lines[0].includes("|")?"|":lines[0].includes(";")?";":",";
+    const table=lines.map(l=>l.split(sep).map(v=>v.trim()));
+    const headers=table[0].map(clean);
+    let name=headers.findIndex(h=>/^(ho va ten|ho ten|ten|ten hs|hoc sinh|ho ten hs|ho va ten hs|ho va ten hoc sinh|ho ten hoc sinh|ten hoc sinh)$/.test(h));
+    const named=name>=0;
+    const head=named?table.shift():[];
+    const out=[];
+    for(const cells of table){
+      const base=/^\d+[.)]?$/.test(cells[0])?1:0;
+      const who=cells[named?name:base]||"";
+      const raw=cells.join(" | ");
+      const actionIndex=named?headers.findIndex(h=>/^(hinh thuc|hinh thuc vi pham|loi vi pham|vi pham)$/.test(h)):base+2;
+      const dateIndex=named?headers.indexOf("ngay vi pham"):base+1;
+      if(actionIndex>=0 && dateIndex>=0 && (named||(/\d+[./-]\d+/.test(cells[dateIndex]) && cells[actionIndex] && !/^(p|k|cp|kp)$/.test(clean(cells[actionIndex]))))){
+        out.push(disciplineRow(who,raw,cells[dateIndex]||"",cells[actionIndex]||"",cells[named?headers.indexOf("ghi chu"):base+3]||"",monday));
+        continue;
+      }
+      if(cells.length===1){
+        const m=who.match(/^(.+?)\s+(?:[-–:]\s*)?((?:nghỉ|nghi|vắng|vang)\s+.+)$/iu);
+        if(m){out.push(disciplineRow(m[1],raw,"",m[2],"",monday));continue;}
+      }
+      const errors=[],days=[];
+      let status="",count="1";
+      cells.forEach((v,i)=>{
+        if(!v||/^(-|0|—)$/.test(v)||i===(named?name:base)||(!named&&i<base))return;
+        const h=named?headers[i]||"":"";
+        if(/^(stt|tt|ghi chu|ma hs|so thu tu)$/.test(h))return;
+        if(/^(so lan|sl|lan|so lan vi pham)$/.test(h)){count=v;return;}
+        if(/^(phep|loai nghi|p k|hinh thuc nghi|tinh trang|loai phep)$/.test(h)){status=v;return;}
+        if(named && (dayIndex(head[i],monday)>=0||/\d+[/.-]\d+/.test(head[i]||""))){days.push(head[i]+" "+v);return;}
+        if(/^(nghi|vang)\b/.test(clean(v)) && (permission(v)||dayIndex(v,monday)>=0||/\d+[/.-]\d+/.test(v))){
+          if(dayIndex(v,monday)>=0||/\d+[/.-]\d+/.test(v))days.push(v);
+          else status=v;
+          return;
+        }
+        if(/vi pham|loi/.test(h)&&!/^nghi( hoc)? (khong phep|co phep|kp|p|k)$/.test(clean(v))){errors.push(v);return;}
+        if(/^(nghi( hoc)? )?(khong phep|co phep|kp|cp|p|k)$/.test(clean(v))){status=v;return;}
+        if(/nghi|vang|ngay|thu/.test(h)||dayIndex(v,monday)>=0||/\d+[/.-]\d+/.test(v)||/^(nghi|vang)\b/.test(clean(v)))days.push(v+" "+(/khong phep|co phep/.test(h)?h:""));
+        else errors.push(v);
+      });
+      if(status&&!days.length)days.push(status);
+      for(const item of errors.flatMap(v=>v.split(/[;,]+/)).filter(x=>x.trim())){
+        const m=item.match(/(?:x\s*(\d+)|\(?(\d+)\s*lần\)?)\s*$/i);
+        out.push({who,raw,error:m?item.slice(0,m.index).trim():item,count:m?m[1]||m[2]:count});
+      }
+      for(const item of days.flatMap(v=>v.replace(/^(?:nghỉ|nghi|vắng|vang)(?: học| hoc)?\s+/i,"").split(/[,;]+|(?<=\s[pPkK]|[0-9])\s+(?=(?:t(?:hứ)?\s*[2-7]|\d{1,2}[/.-]\d{1,2})\b)/i)).filter(x=>x.trim())){
+        out.push({who,raw,day:sessionIndex(item+" "+status,monday),perm:permission(item)||permission(status)});
+      }
+      if(!days.length&&!errors.length&&!named)out.push({who,raw,error:"",count:"1"});
+    }
+    return out;
+  }
+  let draft=null;
+  function resetImport(clear=false){
+    draft=null;
+    imp("pasteRows").innerHTML="";
+    imp("pasteStatus").textContent="";
+    imp("pasteSave").style.display="none";
+    if(clear){imp("pasteText").value="";imp("pasteMonday").value="";}
+  }
+  function importSelect(key,options,selected){
+    return '<select style="min-width:110px;max-width:230px" data-field="'+key+'"><option value="">Chọn…</option>'+options.map((x,i)=>'<option value="'+i+'" '+(i===selected?'selected':'')+'>'+escapeHtml(x)+'</option>').join("")+'</select>';
+  }
+  function previewImport(){
+    resetImport();
+    const cls=getClasses().find(c=>c.id===pointsCtx.classId);
+    const week=+imp("weekSelect").value;
+    const types=getBehaviorTypes().filter(t=>t.type==="vi_pham"&&!isUnexcusedAbsenceType(t));
+    const monday=imp("pasteMonday").value||inferMonday(imp("pasteText").value);
+    const rows=parsePaste(imp("pasteText").value,monday);
+    if(!rows.length)return imp("pasteStatus").textContent="Hãy dán bảng có dữ liệu.";
+    draft={cls,week,types,rows,version:localStorage.getItem(LS.points)};
+    const data=getPoints()[cls.id]?.[week]||{};
+    const seen=new Set();
+    const aliases=readAliases();
+    const html=rows.map(r=>{
+      const student=findMatch(r.who,cls.students);
+      const rec=data[cls.students[student.i]?.id];
+      const isDay=r.day!==undefined;
+      const match=isDay?null:matchViolation(r.error,types,aliases);
+      const label=buildAbsenceSessions()[r.day]?.label;
+      const duplicate=isDay?rec?.absences?.some(a=>a.startsWith(label+" - ")):rec?.violations?.some(v=>v.typeId===types[match.i]?.id);
+      const key=student.i+":"+(isDay?"day"+r.day:"type"+match.i);
+      const repeated=seen.has(key);
+      seen.add(key);
+      const valid=student.i>=0&&(isDay?r.day>=0&&r.perm:match.i>=0&&Number.isSafeInteger(+r.count)&&+r.count>0);
+      const exact=valid&&!r.outside&&student.exact&&(isDay||match.exact);
+      const ok=exact&&!duplicate&&!repeated;
+      const note=r.outside?"Kiểm tra tuần":!valid?"Chọn lại thông tin":duplicate?"Đã có dữ liệu":repeated?"Có thể trùng":exact?"Khớp":match?.reason||"Gần đúng";
+      const fields=isDay?importSelect("day",buildAbsenceSessions().map(x=>x.label),r.day)+importSelect("perm",["Có phép","Không phép"],["P","K"].indexOf(r.perm)):
+        importSelect("error",types.map((t,j)=>(match.choices?.includes(j)?"★ ":"")+t.name),match.i)+' <input type="number" min="1" style="width:75px;min-width:0" data-field="count" value="'+escapeHtml(r.count)+'"> lần';
+      return '<tr style="background:'+(ok?"#f0fdf4":"#fffbeb")+'"><td><input style="min-width:0;width:auto" type="checkbox" '+(ok?"checked":"")+'>'+note+'</td><td>'+escapeHtml(r.raw)+'</td><td>'+importSelect("student",cls.students.map((s,i)=>s.name+" · "+(i+1)),student.i)+'</td><td>'+fields+'</td></tr>';
+    }).join("");
+    imp("pasteRows").innerHTML='<table><thead><tr><th>Lưu</th><th>Dữ liệu gốc</th><th>Học sinh · STT</th><th>Vi phạm hoặc buổi nghỉ</th></tr></thead><tbody>'+html+'</tbody></table>';
+    imp("pasteStatus").textContent=cls.code+" • Tuần "+week+(monday?" • Thứ Hai "+monday.split("-").reverse().join("/"):"")+" • "+rows.length+" mục. Kiểm tra và tích chọn các dòng màu vàng. Lỗi đã có sẽ được cộng thêm nếu chọn. Buổi nghỉ đã có sẽ được cập nhật.";
+    imp("pasteSave").hidden=false;
+    imp("pasteSave").style.display="inline-block";
+  }
+  function saveImport(){
+    if(!draft)return;
+    if(JSON.stringify(getClasses().find(c=>c.id===pointsCtx.classId))!==JSON.stringify(draft.cls)||
+      JSON.stringify(getBehaviorTypes().filter(t=>t.type==="vi_pham"&&!isUnexcusedAbsenceType(t)))!==JSON.stringify(draft.types)||
+      draft.version!==localStorage.getItem(LS.points))return alert("Dữ liệu đã thay đổi. Hãy bấm Dò và xem trước lại.");
+    const {cls,week,rows,types}=draft;
+    if(cls.id!==pointsCtx.classId||week!==+imp("weekSelect").value||week<cls.startWeek||week>cls.endWeek||!Number.isInteger(week))return alert("Hãy dò lại đúng lớp và tuần.");
+    const data=getPoints();
+    const byWeek=((data[cls.id]??={})[week]??={});
+    const used=new Map(), learned=new Map();
+    let n=0;
+    for(const [i,tr] of [...imp("pasteRows").querySelectorAll("tbody tr")].entries()){
+      if(!tr.querySelector("input[type=checkbox]").checked)continue;
+      const read=k=>tr.querySelector('[data-field="'+k+'"]').value;
+      const s=cls.students[read("student")];
+      if(!s)return alert("Chọn học sinh ở dòng "+(i+1));
+      const rec=byWeek[s.id]??={violations:[],positives:[],absences:[],notes:""};
+      if(rows[i].day!==undefined){
+        const d=buildAbsenceSessions()[read("day")]?.label;
+        const p=["Có phép","Không phép"][read("perm")];
+        if(!d||!p)return alert("Chọn buổi và loại nghỉ ở dòng "+(i+1));
+        if(p==="Không phép"&&!getUnexcusedAbsenceType())return alert("Hãy khởi tạo vi phạm Nghỉ học không phép trước khi lưu.");
+        const k=s.id+":"+d;
+        if(used.has(k)){
+          if(used.get(k)!==p)return alert("Hai loại nghỉ khác nhau cho "+s.name+" cùng "+d+". Chỉ chọn một loại.");
+          continue;
+        }
+        used.set(k,p);
+        rec.absences=(rec.absences||[]).filter(a=>!a.startsWith(d+" - "));
+        rec.absences.push(d+" - "+p);
+      }else{
+        const type=types[read("error")],count=Number(read("count"));
+        if(!type||!Number.isSafeInteger(count)||count<1)return alert("Kiểm tra lỗi và số lần ở dòng "+(i+1));
+        const key=clean(rows[i].error);
+        if(imp("rememberMatch").checked && key && key!==clean(type.name)){
+          if(learned.has(key)&&learned.get(key)?.id!==type.id)learned.set(key,null);
+          else learned.set(key,{id:type.id,name:type.name});
+        }
+        (rec.violations??=[]).push({typeId:type.id,count,detail:rows[i].detail||""});
+      }
+      n++;
+    }
+    if(!n)return alert("Chưa chọn mục nào để lưu.");
+    if(!confirm("Lưu "+n+" mục vào lớp "+cls.code+", tuần "+week+"? Các mục không tích chọn sẽ được bỏ qua."))return;
+    setPoints(data);
+    if(learned.size){
+      const aliases=readAliases();
+      for(const [key,t] of learned)if(t)aliases.set(key,t);else aliases.delete(key);
+      try{localStorage.setItem(aliasKey(),JSON.stringify([...aliases]));}
+      catch{alert("Đã lưu dữ liệu tuần nhưng không đủ dung lượng để ghi nhớ cách ghép lỗi.");}
+    }
+    resetImport(true);
+    imp("pasteStatus").textContent="Đã lưu "+n+" mục vào tuần "+week+".";
+    imp("absenceWeekSelect").value=String(week);
+    renderAbsenceTable();
+    onWeeklySelectionChange();
+  }
+
   function getPoints(){
     const data = JSON.parse(localStorage.getItem(LS.points));
-    if(syncAllAbsenceViolations(data)) localStorage.setItem(LS.points, JSON.stringify(data));
+    syncAllAbsenceViolations(data);
     return applyParticipation(data,true);
   }
   function setPoints(obj){
@@ -1018,7 +1329,7 @@ Lê Văn C"></textarea>
 
   function isUnexcusedAbsenceType(t){
     return t && t.type === "vi_pham" &&
-      ["nghi hoc khong phep", "nghi khong phep"].includes(normVN(t.name));
+      ["nghi hoc khong phep", "nghi khong phep", "vang khong phep", "vang hoc khong phep"].includes(normVN(t.name).split("(")[0].trim());
   }
 
   function getUnexcusedAbsenceType(){
@@ -1026,6 +1337,7 @@ Lê Văn C"></textarea>
   }
 
   function syncAbsenceViolation(rec, type){
+    rec.absences=dailyList(rec.absences);
     const before = JSON.stringify(rec.violations || []);
     const sessions = new Set(buildAbsenceSessions().map(x => x.label));
     const unexcused = [...new Set(rec.absences || [])].filter(a =>
@@ -1930,6 +2242,7 @@ Lê Văn C"></textarea>
   }
 
   function initWeeklyPage(){
+    resetImport(true);
     const cls = getClasses().find(c => c.id === pointsCtx.classId);
     if (!cls) return;
 
